@@ -15,7 +15,7 @@ class HRApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'SmarterPOS Enterprise HR & Live POS',
+      title: 'SmarterPOS Enterprise HR & Piecework',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
@@ -127,7 +127,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(height: 14),
                     const Text('SMARTERPOS F&B ERP', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 1.0, color: Color(0xFF141824))),
-                    const Text('GPS Biometric HR • EA 1955 Payroll • Live POS Sync', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    const Text('GPS Biometric HR • EA 1955 Payroll • Table Piecework', style: TextStyle(fontSize: 11, color: Colors.grey)),
                     const SizedBox(height: 22),
                     TextField(
                       controller: _userController,
@@ -216,7 +216,7 @@ class _LoginScreenState extends State<LoginScreen> {
 }
 
 // ==========================================
-// 主框架：员工端 HR + 抽成 + 客人订单后台监控
+// 主框架：员工端 HR + 计件（按角色自动分流，无客人界面、无厨房界面）
 // ==========================================
 class MainNavigator extends StatefulWidget {
   final Map<String, dynamic> user;
@@ -255,14 +255,16 @@ class _MainNavigatorState extends State<MainNavigator> {
         key: ValueKey('pay_$_refreshTick'),
         user: widget.user,
       ),
-      CommissionScreen(
-        key: ValueKey('comm_$_refreshTick'),
-        user: widget.user,
-      ),
-      LiveOrdersMonitorScreen(
-        key: ValueKey('pos_live_$_refreshTick'),
-        user: widget.user,
-      ),
+      if (!isManagerOrHR)
+        StaffTodayPieceworkScreen(
+          key: ValueKey('staff_pw_$_refreshTick'),
+          user: widget.user,
+        ),
+      if (isManagerOrHR)
+        ManagerPieceworkConsoleScreen(
+          key: ValueKey('mgr_pw_$_refreshTick'),
+          user: widget.user,
+        ),
       MyPersonalProfileScreen(
         key: ValueKey('prof_$_refreshTick'),
         user: widget.user,
@@ -286,8 +288,10 @@ class _MainNavigatorState extends State<MainNavigator> {
       const BottomNavigationBarItem(icon: Icon(Icons.history_edu_outlined, size: 20), label: 'My Log'),
       const BottomNavigationBarItem(icon: Icon(Icons.calendar_month_outlined, size: 20), label: 'Leave'),
       const BottomNavigationBarItem(icon: Icon(Icons.receipt_long_outlined, size: 20), label: 'Payslip'),
-      const BottomNavigationBarItem(icon: Icon(Icons.monetization_on_outlined, size: 20), label: 'Live Pay'),
-      const BottomNavigationBarItem(icon: Icon(Icons.point_of_sale_outlined, size: 20), label: 'Live POS'),
+      BottomNavigationBarItem(
+        icon: const Icon(Icons.monetization_on_outlined, size: 20),
+        label: isManagerOrHR ? 'Team Pay' : 'Today Pay',
+      ),
       const BottomNavigationBarItem(icon: Icon(Icons.person_pin_outlined, size: 20), label: 'Profile'),
       if (isManagerOrHR)
         const BottomNavigationBarItem(icon: Icon(Icons.fact_check_outlined, size: 20), label: 'HR Audit'),
@@ -2012,177 +2016,41 @@ class _HRLeaveWorkflowAuditScreenState extends State<HRLeaveWorkflowAuditScreen>
 }
 
 // ==========================================
-// 独立页面 8：实时绩效与抽成看板
+// 独立页面 8 (L1 员工专属)：仅查看当天的计件数额与归属桌台
 // ==========================================
-class CommissionScreen extends StatefulWidget {
+class StaffTodayPieceworkScreen extends StatefulWidget {
   final Map<String, dynamic> user;
-  const CommissionScreen({super.key, required this.user});
+  const StaffTodayPieceworkScreen({super.key, required this.user});
 
   @override
-  State<CommissionScreen> createState() => _CommissionScreenState();
+  State<StaffTodayPieceworkScreen> createState() => _StaffTodayPieceworkScreenState();
 }
 
-class _CommissionScreenState extends State<CommissionScreen> {
-  late Future _commissionFuture;
-
-  @override
-  void initState() {
-    super.initState();
-    _fetchData();
-  }
-
-  void _fetchData() {
-    setState(() {
-      _commissionFuture = fetchCommission();
-    });
-  }
-
-  Future fetchCommission() async {
-    final url = Uri.parse('http://127.0.0.1:5000/api/commission/${widget.user['staff_id']}');
-    final response = await http.get(url);
-
-    if (response.statusCode == 200) {
-      return json.decode(response.body);
-    } else {
-      throw Exception('Failed to load commission data');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('My Live Commission', style: TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: const Color(0xFF141824),
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _fetchData),
-        ],
-      ),
-      body: FutureBuilder(
-        future: _commissionFuture,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator(color: Color(0xFFB71C1C)));
-          } else if (snapshot.hasError) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.error_outline, color: Colors.red, size: 60),
-                  const SizedBox(height: 16),
-                  Text('Error connecting to server:\n${snapshot.error}', textAlign: TextAlign.center),
-                ],
-              ),
-            );
-          } else {
-            final data = snapshot.data as Map<String, dynamic>;
-            if (data['status'] == 'error') {
-              return Center(child: Text(data['message'].toString(), style: const TextStyle(fontSize: 16)));
-            }
-
-            final commissionAmount = data['weekly_commission_rm'].toString();
-            final double kpiProgress = (data['kpi_progress'] as num).toDouble();
-            final bool isTargetAchieved = data['target_achieved'] == true;
-
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Card(
-                    elevation: 1,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16.0),
-                      child: Column(
-                        children: [
-                          Text('Staff: ${data['staff_name']}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                          Text('Role: ${data['role']}', style: TextStyle(fontSize: 14, color: Colors.grey[700], fontWeight: FontWeight.bold)),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Card(
-                    elevation: 3,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 16),
-                      child: Column(
-                        children: [
-                          const Text('Live Weekly Commission', style: TextStyle(fontSize: 16, color: Colors.black54, fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 12),
-                          Text(
-                            'RM $commissionAmount',
-                            style: const TextStyle(fontSize: 52, fontWeight: FontWeight.w900, color: Color(0xFF2E7D32)),
-                          ),
-                          const SizedBox(height: 36),
-                          const Text('Weekly KPI Target (RM 50.00)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.indigo)),
-                          const SizedBox(height: 12),
-                          LinearProgressIndicator(
-                            value: kpiProgress,
-                            minHeight: 14,
-                            backgroundColor: Colors.grey[200],
-                            color: isTargetAchieved ? Colors.green : const Color(0xFFB71C1C),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          const SizedBox(height: 12),
-                          if (isTargetAchieved)
-                            const Text('Target Achieved!', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 16))
-                          else
-                            Text('${(kpiProgress * 100).toStringAsFixed(1)}% Completed', style: const TextStyle(color: Colors.black54, fontWeight: FontWeight.bold)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
-        },
-      ),
-    );
-  }
-}
-
-// ==========================================
-// 独立页面 9：后台 POS 实时订单监控 (接收客人独立点餐端的数据)
-// ==========================================
-class LiveOrdersMonitorScreen extends StatefulWidget {
-  final Map<String, dynamic> user;
-  const LiveOrdersMonitorScreen({super.key, required this.user});
-
-  @override
-  State<LiveOrdersMonitorScreen> createState() => _LiveOrdersMonitorScreenState();
-}
-
-class _LiveOrdersMonitorScreenState extends State<LiveOrdersMonitorScreen> {
-  List<dynamic> _orders = [];
+class _StaffTodayPieceworkScreenState extends State<StaffTodayPieceworkScreen> {
+  Map<String, dynamic>? _data;
   bool _isLoading = true;
-  Timer? _pollTimer;
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    _fetchLiveOrders();
-    // 每 5 秒自动同步一次客人端新下的单
-    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) => _fetchLiveOrders(silent: true));
+    _fetchToday();
+    _timer = Timer.periodic(const Duration(seconds: 8), (_) => _fetchToday(silent: true));
   }
 
   @override
   void dispose() {
-    _pollTimer?.cancel();
+    _timer?.cancel();
     super.dispose();
   }
 
-  Future<void> _fetchLiveOrders({bool silent = false}) async {
+  Future<void> _fetchToday({bool silent = false}) async {
     if (!silent) setState(() => _isLoading = true);
     try {
-      final res = await http.get(Uri.parse('http://127.0.0.1:5000/api/pos/orders/live'));
+      final res = await http.get(Uri.parse('http://127.0.0.1:5000/api/piecework/today/${widget.user['staff_id']}'));
       if (res.statusCode == 200 && mounted) {
         setState(() {
-          _orders = jsonDecode(res.body)['data'] ?? [];
+          _data = jsonDecode(res.body);
           _isLoading = false;
         });
       }
@@ -2191,162 +2059,345 @@ class _LiveOrdersMonitorScreenState extends State<LiveOrdersMonitorScreen> {
     }
   }
 
-  Future<void> _updateStatus(int orderId, String newStatus) async {
-    await http.post(
-      Uri.parse('http://127.0.0.1:5000/api/pos/orders/$orderId/status'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'status': newStatus}),
+  @override
+  Widget build(BuildContext context) {
+    final List records = (_data?['records'] as List?) ?? [];
+    final List tables = (_data?['assigned_tables'] as List?) ?? [];
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text("Today's Piecework Earnings", style: TextStyle(fontWeight: FontWeight.bold)),
+        backgroundColor: const Color(0xFF141824),
+        foregroundColor: Colors.white,
+        actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: () => _fetchToday())],
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFFB71C1C)))
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(colors: [Color(0xFF141824), Color(0xFF8E1616)]),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Column(
+                      children: [
+                        Text('Date: ${_data?['work_date'] ?? ''} • ${widget.user['full_name']}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                        const SizedBox(height: 8),
+                        const Text("TODAY'S PIECEWORK TOTAL", style: TextStyle(color: Colors.amberAccent, fontSize: 12, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 6),
+                        Text('RM ${_data?['today_total_rm'] ?? '0.00'}', style: const TextStyle(color: Colors.white, fontSize: 44, fontWeight: FontWeight.w900)),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            Chip(
+                              label: Text('Orders Today: ${_data?['order_count'] ?? 0}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              backgroundColor: Colors.white,
+                            ),
+                            Chip(
+                              label: Text('My Tables: ${tables.isEmpty ? "None" : tables.join(", ")}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              backgroundColor: Colors.amber[100],
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text("TODAY'S TABLE PIECEWORK BREAKDOWN", style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF141824))),
+                  const SizedBox(height: 8),
+                  if (records.isEmpty)
+                    const Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text('No table orders credited yet today.\nWhen customers scan QR at your tables, earnings appear here automatically.', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
+                      ),
+                    )
+                  else
+                    ...records.map((r) {
+                      final bool isSplit = (r['split_count'] ?? 1) > 1;
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: isSplit ? Colors.orange[800] : Colors.green[700],
+                            child: Icon(isSplit ? Icons.call_split : Icons.table_restaurant, color: Colors.white, size: 18),
+                          ),
+                          title: Text('${r['table_no']} • Order #POS-${r['order_id'].toString().padLeft(4, '0')}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          subtitle: Text('Bill: RM ${(r['order_subtotal'] as num).toStringAsFixed(2)} • ${r['manager_remark']}'),
+                          trailing: Text('+RM ${(r['final_amount'] as num).toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: Color(0xFF1B5E20))),
+                        ),
+                      );
+                    }),
+                ],
+              ),
+            ),
     );
-    _fetchLiveOrders(silent: true);
+  }
+}
+
+// ==========================================
+// 独立页面 9 (L2/L3 经理专属)：全员当天计件总览 + 换班平摊 + 微调修改
+// ==========================================
+class ManagerPieceworkConsoleScreen extends StatefulWidget {
+  final Map<String, dynamic> user;
+  const ManagerPieceworkConsoleScreen({super.key, required this.user});
+
+  @override
+  State<ManagerPieceworkConsoleScreen> createState() => _ManagerPieceworkConsoleScreenState();
+}
+
+class _ManagerPieceworkConsoleScreenState extends State<ManagerPieceworkConsoleScreen> {
+  Map<String, dynamic>? _data;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAll();
   }
 
-  Color _statusColor(String status) {
-    switch (status) {
-      case 'Pending':
-        return Colors.orange[800]!;
-      case 'Cooking':
-        return Colors.blue[700]!;
-      case 'Served':
-        return Colors.teal[700]!;
-      case 'Paid':
-        return Colors.green[700]!;
-      default:
-        return Colors.grey;
+  Future<void> _loadAll() async {
+    setState(() => _isLoading = true);
+    try {
+      final res = await http.get(Uri.parse('http://127.0.0.1:5000/api/piecework/manager/today'));
+      if (res.statusCode == 200 && mounted) {
+        setState(() {
+          _data = jsonDecode(res.body);
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  void _openHandoverDialog(Map<String, dynamic> tableObj) {
+    final List allStaff = (_data?['all_staff'] as List?) ?? [];
+    final Set selectedIds = Set.from(tableObj['staff_ids'] as List);
+    bool applyToday = true;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Assign / Shift Handover: ${tableObj['table_no']}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Select 1 server (Solo) or 2+ servers (Split evenly for shift handover):', style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
+              const SizedBox(height: 8),
+              ...allStaff.map((s) {
+                final int sid = s['staff_id'];
+                final bool checked = selectedIds.contains(sid);
+                return CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${s['full_name']} (${s['role_title']})', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                  value: checked,
+                  onChanged: (v) {
+                    setDialogState(() {
+                      if (v == true) {
+                        selectedIds.add(sid);
+                      } else if (selectedIds.length > 1) {
+                        selectedIds.remove(sid);
+                      }
+                    });
+                  },
+                );
+              }),
+              const Divider(),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Split existing orders for this table today', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                value: applyToday,
+                onChanged: (v) => setDialogState(() => applyToday = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFB71C1C), foregroundColor: Colors.white),
+              onPressed: () async {
+                await http.post(
+                  Uri.parse('http://127.0.0.1:5000/api/piecework/handover'),
+                  headers: {'Content-Type': 'application/json'},
+                  body: jsonEncode({
+                    'table_no': tableObj['table_no'],
+                    'staff_ids': selectedIds.toList(),
+                    'apply_to_today': applyToday,
+                  }),
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                _loadAll();
+              },
+              child: const Text('Save & Apply'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openAdjustDialog(Map<String, dynamic> rec) {
+    final amtCtrl = TextEditingController(text: (rec['final_amount'] as num).toStringAsFixed(2));
+    final remarkCtrl = TextEditingController(text: rec['manager_remark']?.toString() ?? '');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Adjust Piecework: ${rec['staff_name']}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${rec['table_no']} • Order #POS-${rec['order_id'].toString().padLeft(4, '0')}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+            const SizedBox(height: 12),
+            TextField(controller: amtCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Adjusted Amount (RM)', border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            TextField(controller: remarkCtrl, decoration: const InputDecoration(labelText: 'Manager Remark *', border: OutlineInputBorder())),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFB71C1C), foregroundColor: Colors.white),
+            onPressed: () async {
+              if (remarkCtrl.text.trim().isEmpty) return;
+              await http.post(
+                Uri.parse('http://127.0.0.1:5000/api/piecework/adjust'),
+                headers: {'Content-Type': 'application/json'},
+                body: jsonEncode({
+                  'ledger_id': rec['ledger_id'],
+                  'final_amount': double.tryParse(amtCtrl.text) ?? rec['final_amount'],
+                  'manager_remark': remarkCtrl.text.trim(),
+                }),
+              );
+              if (ctx.mounted) Navigator.pop(ctx);
+              _loadAll();
+            },
+            child: const Text('Save Adjustment'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final List summary = (_data?['staff_summary'] as List?) ?? [];
+    final List tables = (_data?['tables'] as List?) ?? [];
+    final List records = (_data?['records'] as List?) ?? [];
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Live POS Orders (Synced from Customer Portal)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        title: Text('Manager Piecework Console (${_data?['work_date'] ?? ''})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
         backgroundColor: const Color(0xFF141824),
         foregroundColor: Colors.white,
-        actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: () => _fetchLiveOrders()),
-        ],
+        actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: _loadAll)],
       ),
-      body: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            color: const Color(0xFFFFEBEE),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: const Row(
-              children: [
-                Icon(Icons.qr_code_2, color: Color(0xFFB71C1C), size: 22),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Customer Self-Ordering URL: http://127.0.0.1:5000/order  •  Auto-syncing every 5s',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFB71C1C)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: Color(0xFFB71C1C)))
-                : _orders.isEmpty
-                    ? const Center(
-                        child: Text(
-                          'No customer orders yet.\nOpen http://127.0.0.1:5000/order in your browser to place a test order!',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.grey, fontSize: 14),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFFB71C1C)))
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text("1. ALL SERVERS' PIECEWORK SUMMARY (TODAY)", style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFFB71C1C))),
+                  const SizedBox(height: 8),
+                  ...summary.map((s) => Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: ListTile(
+                          leading: const CircleAvatar(backgroundColor: Color(0xFF141824), child: Icon(Icons.person, color: Colors.white, size: 18)),
+                          title: Text('${s['full_name']} (${s['role_title']})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          subtitle: Text('${s['branch']} • Orders Today: ${s['order_count']}'),
+                          trailing: Text('RM ${s['today_total_rm']}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: Color(0xFF1B5E20))),
                         ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(14),
-                        itemCount: _orders.length,
-                        itemBuilder: (context, index) {
-                          final o = _orders[index];
-                          final List<dynamic> items = o['items'] ?? [];
-                          final String status = o['status'].toString();
-
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                            child: Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        '#POS-${o['order_id'].toString().padLeft(4, '0')} • ${o['table_no']}',
-                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
-                                      ),
+                      )),
+                  const SizedBox(height: 18),
+                  const Text('2. TABLE ASSIGNMENT & SHIFT HANDOVER (平摊设置)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Colors.indigo)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: tables.map((t) {
+                      final bool isSplit = t['is_split'] == true;
+                      return SizedBox(
+                        width: 220,
+                        child: Card(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(color: isSplit ? Colors.orange : Colors.grey[300]!, width: 1.5),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(t['table_no'].toString(), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                                    if (isSplit)
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                        decoration: BoxDecoration(color: _statusColor(status), borderRadius: BorderRadius.circular(8)),
-                                        child: Text(status.toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(color: Colors.orange[100], borderRadius: BorderRadius.circular(6)),
+                                        child: const Text('SPLIT', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.deepOrange)),
                                       ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Customer: ${o['customer_contact'] ?? 'Guest'} • Server: ${o['staff_name']} • ${o['created_at']}',
-                                    style: const TextStyle(fontSize: 11, color: Colors.blueGrey, fontWeight: FontWeight.bold),
-                                  ),
-                                  const Divider(),
-                                  ...items.map((it) => Padding(
-                                        padding: const EdgeInsets.symmetric(vertical: 2),
-                                        child: Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Text('${it['qty']}x  ${it['item_name']}', style: const TextStyle(fontSize: 13)),
-                                            Text('RM ${(it['line_total'] as num).toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                          ],
-                                        ),
-                                      )),
-                                  if ((o['remarks'] ?? '').toString().isNotEmpty) ...[
-                                    const SizedBox(height: 6),
-                                    Text('Remarks: ${o['remarks']}', style: const TextStyle(fontSize: 12, color: Colors.redAccent, fontStyle: FontStyle.italic)),
                                   ],
-                                  const Divider(),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        'Total: RM ${(o['grand_total'] as num).toStringAsFixed(2)} (incl. 10% Svc + 6% SST)',
-                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: Color(0xFF1B5E20)),
-                                      ),
-                                      Row(
-                                        children: [
-                                          if (status == 'Pending')
-                                            ElevatedButton(
-                                              style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[700], foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
-                                              onPressed: () => _updateStatus(o['order_id'], 'Cooking'),
-                                              child: const Text('Start Cooking', style: TextStyle(fontSize: 11)),
-                                            ),
-                                          if (status == 'Cooking')
-                                            ElevatedButton(
-                                              style: ElevatedButton.styleFrom(backgroundColor: Colors.teal[700], foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
-                                              onPressed: () => _updateStatus(o['order_id'], 'Served'),
-                                              child: const Text('Mark Served', style: TextStyle(fontSize: 11)),
-                                            ),
-                                          if (status == 'Served')
-                                            ElevatedButton(
-                                              style: ElevatedButton.styleFrom(backgroundColor: Colors.green[700], foregroundColor: Colors.white, visualDensity: VisualDensity.compact),
-                                              onPressed: () => _updateStatus(o['order_id'], 'Paid'),
-                                              child: const Text('Mark Paid', style: TextStyle(fontSize: 11)),
-                                            ),
-                                        ],
-                                      ),
-                                    ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(t['staff_names'].toString(), style: const TextStyle(fontSize: 11.5, color: Colors.black87)),
+                                const SizedBox(height: 8),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton(
+                                    style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                                    onPressed: () => _openHandoverDialog(t),
+                                    child: const Text('Handover / Edit', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
-                          );
-                        },
-                      ),
-          ),
-        ],
-      ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text("3. TODAY'S PIECEWORK LEDGER (MANAGER ADJUSTABLE)", style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF141824))),
+                  const SizedBox(height: 8),
+                  if (records.isEmpty)
+                    const Card(child: Padding(padding: EdgeInsets.all(20), child: Text('No piecework records today yet.', style: TextStyle(color: Colors.grey))))
+                  else
+                    ...records.map((r) => Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            title: Text('${r['staff_name']} • ${r['table_no']} (#POS-${r['order_id'].toString().padLeft(4, '0')})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                            subtitle: Text('Bill RM ${(r['order_subtotal'] as num).toStringAsFixed(2)} • ${r['manager_remark']}'),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text('RM ${(r['final_amount'] as num).toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Color(0xFF1B5E20))),
+                                IconButton(
+                                  icon: const Icon(Icons.edit, size: 18, color: Color(0xFFB71C1C)),
+                                  onPressed: () => _openAdjustDialog(r),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )),
+                ],
+              ),
+            ),
     );
   }
 }
