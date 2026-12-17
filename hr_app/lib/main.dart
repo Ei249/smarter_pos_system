@@ -5,6 +5,14 @@ import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 
+// 全局 JWT Token 与统一鉴权请求头
+String globalJwtToken = '';
+
+Map<String, String> authHeaders() => {
+  'Content-Type': 'application/json',
+  if (globalJwtToken.isNotEmpty) 'Authorization': 'Bearer $globalJwtToken',
+};
+
 void main() {
   runApp(const HRApp());
 }
@@ -45,7 +53,10 @@ class _RootAuthWrapperState extends State<RootAuthWrapper> {
     }
     return MainNavigator(
       user: _currentUser!,
-      onLogout: () => setState(() => _currentUser = null),
+      onLogout: () {
+        globalJwtToken = '';
+        setState(() => _currentUser = null);
+      },
     );
   }
 }
@@ -82,7 +93,9 @@ class _LoginScreenState extends State<LoginScreen> {
         body: jsonEncode({'username': _userController.text, 'password': _passController.text}),
       );
       if (response.statusCode == 200) {
-        widget.onLoginSuccess(jsonDecode(response.body)['user']);
+        final data = jsonDecode(response.body);
+        globalJwtToken = data['token'] ?? '';
+        widget.onLoginSuccess(data['user']);
       } else {
         setState(() => _errorMsg = 'Invalid username or password.');
       }
@@ -411,7 +424,7 @@ class _PunchCardScreenState extends State<PunchCardScreen> {
     try {
       final res = await http.post(
         Uri.parse('http://127.0.0.1:5000/api/status'),
-        headers: {'Content-Type': 'application/json'},
+        headers: authHeaders(),
         body: jsonEncode({'staff_id': widget.user['staff_id']}),
       );
       if (res.statusCode == 200 && mounted) {
@@ -467,7 +480,7 @@ class _PunchCardScreenState extends State<PunchCardScreen> {
     try {
       final res = await http.post(
         Uri.parse('http://127.0.0.1:5000$endpoint'),
-        headers: {'Content-Type': 'application/json'},
+        headers: authHeaders(),
         body: jsonEncode({
           'staff_id': widget.user['staff_id'],
           'branch': zoneObj.branch,
@@ -787,7 +800,7 @@ class _MyAttendanceScreenState extends State<MyAttendanceScreen> {
     try {
       final res = await http.post(
         Uri.parse('http://127.0.0.1:5000/api/history'),
-        headers: {'Content-Type': 'application/json'},
+        headers: authHeaders(),
         body: jsonEncode({'staff_id': widget.user['staff_id'], 'view_all': false}),
       );
       if (res.statusCode == 200 && mounted) {
@@ -895,8 +908,8 @@ class _LeaveAndClaimsScreenState extends State<LeaveAndClaimsScreen> {
 
   Future<void> _fetchAll() async {
     try {
-      final lRes = await http.post(Uri.parse('http://127.0.0.1:5000/api/leave-list'), headers: {'Content-Type': 'application/json'}, body: jsonEncode({'staff_id': widget.user['staff_id'], 'view_all': false}));
-      final cRes = await http.post(Uri.parse('http://127.0.0.1:5000/api/claim-list'), headers: {'Content-Type': 'application/json'}, body: jsonEncode({'staff_id': widget.user['staff_id'], 'view_all': false}));
+      final lRes = await http.post(Uri.parse('http://127.0.0.1:5000/api/leave-list'), headers: authHeaders(), body: jsonEncode({'staff_id': widget.user['staff_id'], 'view_all': false}));
+      final cRes = await http.post(Uri.parse('http://127.0.0.1:5000/api/claim-list'), headers: authHeaders(), body: jsonEncode({'staff_id': widget.user['staff_id'], 'view_all': false}));
       if (lRes.statusCode == 200 && cRes.statusCode == 200 && mounted) {
         final lData = jsonDecode(lRes.body);
         setState(() {
@@ -933,7 +946,7 @@ class _LeaveAndClaimsScreenState extends State<LeaveAndClaimsScreen> {
     if (_startDate == null || _endDate == null) return;
     await http.post(
       Uri.parse('http://127.0.0.1:5000/api/leave'),
-      headers: {'Content-Type': 'application/json'},
+      headers: authHeaders(),
       body: jsonEncode({
         'staff_id': widget.user['staff_id'],
         'leave_type': _selectedLeave,
@@ -954,7 +967,7 @@ class _LeaveAndClaimsScreenState extends State<LeaveAndClaimsScreen> {
     if (_claimAmountCtrl.text.trim().isEmpty) return;
     await http.post(
       Uri.parse('http://127.0.0.1:5000/api/claim-submit'),
-      headers: {'Content-Type': 'application/json'},
+      headers: authHeaders(),
       body: jsonEncode({
         'staff_id': widget.user['staff_id'],
         'category': _claimCat,
@@ -1138,7 +1151,7 @@ class _MalaysianPayslipScreenState extends State<MalaysianPayslipScreen> {
     try {
       final res = await http.post(
         Uri.parse('http://127.0.0.1:5000/api/payslips-all'),
-        headers: {'Content-Type': 'application/json'},
+        headers: authHeaders(),
         body: jsonEncode({'staff_id': widget.user['staff_id']}),
       );
       if (res.statusCode == 200 && mounted) {
@@ -1562,7 +1575,7 @@ class _HRAttendanceAuditScreenState extends State<HRAttendanceAuditScreen> {
     try {
       final res = await http.post(
         Uri.parse('http://127.0.0.1:5000/api/history'),
-        headers: {'Content-Type': 'application/json'},
+        headers: authHeaders(),
         body: jsonEncode({
           'staff_id': widget.user['staff_id'],
           'view_all': true,
@@ -1812,14 +1825,17 @@ class _HRLeaveWorkflowAuditScreenState extends State<HRLeaveWorkflowAuditScreen>
   Future<void> _loadWorkflowData() async {
     final lRes = await http.post(
       Uri.parse('http://127.0.0.1:5000/api/leave-list'),
-      headers: {'Content-Type': 'application/json'},
+      headers: authHeaders(),
       body: jsonEncode({
         'staff_id': widget.user['staff_id'],
         'view_all': true,
         'branch_filter': _branchFilter,
       }),
     );
-    final uRes = await http.post(Uri.parse('http://127.0.0.1:5000/api/users'));
+    final uRes = await http.post(
+      Uri.parse('http://127.0.0.1:5000/api/users'),
+      headers: authHeaders(),
+    );
     if (lRes.statusCode == 200 && uRes.statusCode == 200 && mounted) {
       setState(() {
         _branchLeaves = jsonDecode(lRes.body)['data'];
@@ -1863,7 +1879,7 @@ class _HRLeaveWorkflowAuditScreenState extends State<HRLeaveWorkflowAuditScreen>
               if (isReject && remarkCtrl.text.trim().isEmpty) return;
               await http.post(
                 Uri.parse('http://127.0.0.1:5000/api/leave-approve'),
-                headers: {'Content-Type': 'application/json'},
+                headers: authHeaders(),
                 body: jsonEncode({
                   'leave_id': item['id'],
                   'status': targetStatus,
@@ -2047,7 +2063,10 @@ class _StaffTodayPieceworkScreenState extends State<StaffTodayPieceworkScreen> {
   Future<void> _fetchToday({bool silent = false}) async {
     if (!silent) setState(() => _isLoading = true);
     try {
-      final res = await http.get(Uri.parse('http://127.0.0.1:5000/api/piecework/today/${widget.user['staff_id']}'));
+      final res = await http.get(
+        Uri.parse('http://127.0.0.1:5000/api/piecework/today/${widget.user['staff_id']}'),
+        headers: authHeaders(),
+      );
       if (res.statusCode == 200 && mounted) {
         setState(() {
           _data = jsonDecode(res.body);
@@ -2165,7 +2184,10 @@ class _ManagerPieceworkConsoleScreenState extends State<ManagerPieceworkConsoleS
   Future<void> _loadAll() async {
     setState(() => _isLoading = true);
     try {
-      final res = await http.get(Uri.parse('http://127.0.0.1:5000/api/piecework/manager/today'));
+      final res = await http.get(
+        Uri.parse('http://127.0.0.1:5000/api/piecework/manager/today'),
+        headers: authHeaders(),
+      );
       if (res.statusCode == 200 && mounted) {
         setState(() {
           _data = jsonDecode(res.body);
@@ -2229,7 +2251,7 @@ class _ManagerPieceworkConsoleScreenState extends State<ManagerPieceworkConsoleS
               onPressed: () async {
                 await http.post(
                   Uri.parse('http://127.0.0.1:5000/api/piecework/handover'),
-                  headers: {'Content-Type': 'application/json'},
+                  headers: authHeaders(),
                   body: jsonEncode({
                     'table_no': tableObj['table_no'],
                     'staff_ids': selectedIds.toList(),
@@ -2274,7 +2296,7 @@ class _ManagerPieceworkConsoleScreenState extends State<ManagerPieceworkConsoleS
               if (remarkCtrl.text.trim().isEmpty) return;
               await http.post(
                 Uri.parse('http://127.0.0.1:5000/api/piecework/adjust'),
-                headers: {'Content-Type': 'application/json'},
+                headers: authHeaders(),
                 body: jsonEncode({
                   'ledger_id': rec['ledger_id'],
                   'final_amount': double.tryParse(amtCtrl.text) ?? rec['final_amount'],
